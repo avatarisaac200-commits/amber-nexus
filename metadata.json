@@ -1,0 +1,8 @@
+
+{
+  "name": "Dead & Injured: AI Nexus",
+  "description": "A high-stakes, multiplayer-style number guessing game where you race against a highly intelligent Gemini AI opponent. Use logic and strategy to crack the 4-digit code before the AI cracks yours.",
+  "requestFramePermissions": [
+    "microphone"
+  ]
+}
