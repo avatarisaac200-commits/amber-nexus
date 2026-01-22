@@ -1,6 +1,20 @@
+
 # AMBER_NEXUS: Dead & Injured
 
 A high-stakes, cyberpunk-themed number guessing game (Bulls and Cows) built with React, Firebase, and Google Gemini.
+
+## 🚀 Deployment to Vercel
+
+1. **Push your code to GitHub**.
+2. **Import to Vercel**:
+   - Log in to [Vercel](https://vercel.com).
+   - Click **Add New** > **Project**.
+   - Select your `amber-nexus` repository.
+3. **Environment Variables**:
+   - In the **Environment Variables** section of the Vercel setup, add:
+     - **Key**: `API_KEY`
+     - **Value**: *Your Google Gemini API Key* (from [AI Studio](https://aistudio.google.com/))
+4. **Deploy**: Click **Deploy**. Vercel will automatically detect Vite and build the project.
 
 ## 🚀 Features
 
@@ -18,24 +32,15 @@ A high-stakes, cyberpunk-themed number guessing game (Bulls and Cows) built with
 - **AI Integration**: Google GenAI SDK (Gemini Live API)
 - **Audio**: Web Audio API (OscillatorNode, GainNode)
 
-## 📦 Setup
+## 📦 Local Setup
 
 1. **Install Dependencies**:
    ```bash
    npm install
    ```
-
-2. **Environment Variables**:
-   Ensure your environment has access to a valid Google Gemini API Key. The app expects `process.env.API_KEY`.
-
-3. **Development Mode**:
+2. **Run Dev**:
    ```bash
    npm run dev
-   ```
-
-4. **Production Build**:
-   ```bash
-   npm run build
    ```
 
 ## 🎮 How to Play

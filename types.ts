@@ -4,6 +4,7 @@ export interface GuessResult {
   dead: number;
   injured: number;
   timestamp: number;
+  flagged?: boolean; // New property for marking important guesses
 }
 
 export enum GameMode {

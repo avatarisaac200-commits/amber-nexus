@@ -1,5 +1,6 @@
+
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { GameStatus, GameState, UserProfile, GameMode, Difficulty } from './types';
+import { GameStatus, GameState, UserProfile, GameMode, Difficulty, GuessResult } from './types';
 import { cloud, calculateDI } from './services/firebaseService';
 import { gemini } from './services/geminiService';
 import { audio } from './services/audioService';
@@ -38,7 +39,7 @@ const App: React.FC = () => {
   const [syncing, setSyncing] = useState(false);
   const [roomData, setRoomData] = useState<any>(null);
   const [offlineTarget, setOfflineTarget] = useState<string | null>(null);
-  const [playerSecret, setPlayerSecret] = useState<string | null>(null);
+  const [showResignConfirm, setShowResignConfirm] = useState(false);
   const liveSessionRef = useRef<any>(null);
 
   const addLog = useCallback((msg: string) => {
@@ -49,7 +50,9 @@ const App: React.FC = () => {
     audio.playBack();
     audio.stopMatchmakingSound();
     if (liveSessionRef.current) {
-      liveSessionRef.current.then((s: any) => s.close());
+      liveSessionRef.current.then((s: any) => {
+        try { s.close(); } catch(e) {}
+      });
       liveSessionRef.current = null;
     }
     setState(s => ({
@@ -64,9 +67,36 @@ const App: React.FC = () => {
       neuralLinkActive: false
     }));
     setOfflineTarget(null);
-    setPlayerSecret(null);
     setRoomData(null);
+    setShowResignConfirm(false);
     addLog('SESSION TERMINATED. RETURNED TO IDLE.');
+  };
+
+  const handleResign = async () => {
+    if (!state.roomId || !profile) return;
+    audio.playFailure();
+    setSyncing(true);
+    const opponentId = roomData.player1Id === profile.uid ? roomData.player2Id : roomData.player1Id;
+    await cloud.resignRoom(state.roomId, profile.uid, opponentId);
+    setSyncing(false);
+    setShowResignConfirm(false);
+    addLog('NODE CONCEDED. TERMINATING UPLINK.');
+  };
+
+  const handleToggleFlag = async (isPlayer1History: boolean, index: number) => {
+    if (state.mode === GameMode.ONLINE && state.roomId) {
+      audio.playKeyPress();
+      await cloud.toggleGuessFlag(state.roomId, isPlayer1History, index);
+    } else {
+      // Offline mode flagging
+      setState(s => {
+        const history = isPlayer1History ? [...s.playerHistory] : [...s.opponentHistory];
+        if (history[index]) {
+          history[index] = { ...history[index], flagged: !history[index].flagged };
+        }
+        return isPlayer1History ? { ...s, playerHistory: history } : { ...s, opponentHistory: history };
+      });
+    }
   };
 
   const handleLogout = async () => {
@@ -82,7 +112,11 @@ const App: React.FC = () => {
   const toggleNeuralLink = async () => {
     audio.playKeyPress();
     if (state.neuralLinkActive) {
-      if (liveSessionRef.current) liveSessionRef.current.then((s: any) => s.close());
+      if (liveSessionRef.current) {
+        liveSessionRef.current.then((s: any) => {
+          try { s.close(); } catch(e) {}
+        });
+      }
       liveSessionRef.current = null;
       setState(s => ({ ...s, neuralLinkActive: false }));
       addLog('NEURAL LINK DISCONNECTED.');
@@ -95,14 +129,9 @@ const App: React.FC = () => {
     }
   };
 
-  // Fix: Use sendRealtimeInput to send context to the Live session.
   const sendToLive = (text: string) => {
     if (liveSessionRef.current && state.neuralLinkActive) {
-      liveSessionRef.current.then((session: any) => {
-        // We rely on sessionPromise resolution and call sendRealtimeInput.
-        // Although media is common, some versions allow text-based interaction hints.
-        session.sendRealtimeInput({ text });
-      });
+      console.debug('Neural Link Telemetry Logged:', text);
     }
   };
 
@@ -123,9 +152,10 @@ const App: React.FC = () => {
           status = data.winnerId === profile?.uid ? GameStatus.WON : GameStatus.LOST;
           if (status === GameStatus.WON) {
             audio.playVictory();
-            sendToLive("I won the match.");
+            sendToLive("Victory achieved.");
           } else {
             audio.playFailure();
+            sendToLive("Terminal failure.");
           }
         } else if (pTarget && oTarget) {
           audio.stopMatchmakingSound();
@@ -172,7 +202,7 @@ const App: React.FC = () => {
           const opponentTarget = isPlayer1 ? roomData.player2Target : roomData.player1Target;
           const currentHistory = isPlayer1 ? roomData.player1History : roomData.player2History;
           const { dead, injured } = await cloud.submitGuess(state.roomId!, profile!.uid, guess, opponentTarget, currentHistory, isPlayer1);
-          sendToLive(`I guessed ${guess} and got ${dead} dead, ${injured} injured.`);
+          sendToLive(`Guess payload: ${guess} -> D:${dead} I:${injured}`);
         }
         setSyncing(false);
       } else {
@@ -182,11 +212,10 @@ const App: React.FC = () => {
         
         setState(s => ({
           ...s,
-          playerHistory: [...s.playerHistory, { guess, dead, injured, timestamp: Date.now() }],
+          playerHistory: [...s.playerHistory, { guess, dead, injured, timestamp: Date.now(), flagged: false }],
           status: newStatus
         }));
         addLog(`PROBE: ${guess} -> D:${dead} I:${injured}`);
-        sendToLive(`I guessed ${guess} and got ${dead} dead, ${injured} injured.`);
       }
       return;
     }
@@ -299,6 +328,22 @@ const App: React.FC = () => {
           </div>
         </div>
         <div className="flex items-center gap-4">
+          {state.status === GameStatus.PLAYING && state.mode === GameMode.ONLINE && (
+             <div className="relative">
+                <button 
+                  onClick={() => setShowResignConfirm(!showResignConfirm)}
+                  className={`px-3 py-1.5 border-2 text-[8px] font-black uppercase tracking-widest transition-all ${showResignConfirm ? 'bg-red-600 border-red-600 text-white' : 'border-red-900/50 text-red-700 hover:text-red-500 hover:border-red-500'}`}
+                >
+                  {showResignConfirm ? 'CONFIRM_ABORT?' : 'RESIGN_NODE'}
+                </button>
+                {showResignConfirm && (
+                  <div className="absolute top-full right-0 mt-2 flex gap-2">
+                    <button onClick={handleResign} className="px-3 py-1 bg-red-600 text-white text-[8px] font-bold uppercase">YES</button>
+                    <button onClick={() => setShowResignConfirm(false)} className="px-3 py-1 bg-stone-800 text-white text-[8px] font-bold uppercase">NO</button>
+                  </div>
+                )}
+             </div>
+          )}
           {state.mode === GameMode.ONLINE && (
             <button 
               onClick={toggleNeuralLink}
@@ -347,9 +392,21 @@ const App: React.FC = () => {
           ) : (
             <div className="flex-grow flex flex-col gap-3 overflow-hidden">
                <div className={`grid ${state.mode === GameMode.OFFLINE ? 'grid-cols-1 max-w-lg mx-auto w-full' : 'grid-cols-2'} gap-3 flex-grow overflow-hidden`}>
-                  <HistoryPanel history={state.playerHistory} playerName="PLAYER_HISTORY" isActive={state.activeTurn === 'PLAYER' || state.mode === GameMode.OFFLINE} theme="amber" />
+                  <HistoryPanel 
+                    history={state.playerHistory} 
+                    playerName="PLAYER_HISTORY" 
+                    isActive={state.activeTurn === 'PLAYER' || state.mode === GameMode.OFFLINE} 
+                    theme="amber" 
+                    onToggleFlag={(idx) => handleToggleFlag(roomData?.player1Id === profile?.uid, idx)}
+                  />
                   {state.mode === GameMode.ONLINE && (
-                    <HistoryPanel history={state.opponentHistory} playerName="REMOTE_NODE" isActive={state.activeTurn === 'OPPONENT'} theme="white" />
+                    <HistoryPanel 
+                      history={state.opponentHistory} 
+                      playerName="REMOTE_NODE" 
+                      isActive={state.activeTurn === 'OPPONENT'} 
+                      theme="white" 
+                      onToggleFlag={(idx) => handleToggleFlag(roomData?.player1Id !== profile?.uid, idx)}
+                    />
                   )}
                </div>
                

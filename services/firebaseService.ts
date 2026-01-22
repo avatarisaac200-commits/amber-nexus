@@ -1,8 +1,9 @@
 import { initializeApp } from "firebase/app";
 import { getAuth, signInAnonymously, signInWithPopup, GoogleAuthProvider, signOut } from "firebase/auth";
 import { getFirestore, collection, addDoc, updateDoc, doc, onSnapshot, query, where, limit, getDocs, orderBy, serverTimestamp, setDoc, getDoc, runTransaction } from "firebase/firestore";
-import { Difficulty } from "../types";
+import { Difficulty, GuessResult } from "../types";
 
+// Firebase initialization configuration
 const firebaseConfig = {
   apiKey: "AIzaSyB2bhKGT8nwb0GZMJJ7tGNUuD2vX_cHDJA",
   authDomain: "nexus-di.firebaseapp.com",
@@ -13,11 +14,20 @@ const firebaseConfig = {
   measurementId: "G-767S68S4WD"
 };
 
-// Initialize the Firebase application
+// Initialize Firebase once for the module
 const app = initializeApp(firebaseConfig);
 const db = getFirestore(app);
 const auth = getAuth(app);
 const googleProvider = new GoogleAuthProvider();
+
+const getInitialElo = (difficulty: Difficulty): number => {
+  switch (difficulty) {
+    case 'NOOB': return 200;
+    case 'INTERMEDIATE': return 500;
+    case 'EXPERT': return 800;
+    default: return 500;
+  }
+};
 
 export const cloud = {
   logout: async () => {
@@ -31,9 +41,11 @@ export const cloud = {
       const profileRef = doc(db, "profiles", user.uid);
       const profileSnap = await getDoc(profileRef);
 
+      const initialElo = getInitialElo(difficulty);
+      
       let profileData = {
         name: name || `OP_${user.uid.slice(0, 4)}`,
-        elo: profileSnap.exists() ? profileSnap.data()?.elo : 1000,
+        elo: profileSnap.exists() ? profileSnap.data()?.elo : initialElo,
         difficulty: difficulty || 'INTERMEDIATE',
         uid: user.uid,
         authType: 'anonymous',
@@ -55,9 +67,11 @@ export const cloud = {
       const profileRef = doc(db, "profiles", user.uid);
       const profileSnap = await getDoc(profileRef);
 
+      const initialElo = getInitialElo(difficulty);
+
       const profileData = {
         name: user.displayName || `OP_${user.uid.slice(0, 4)}`,
-        elo: profileSnap.exists() ? profileSnap.data()?.elo : 1000,
+        elo: profileSnap.exists() ? profileSnap.data()?.elo : initialElo,
         difficulty: difficulty || (profileSnap.exists() ? profileSnap.data()?.difficulty : 'INTERMEDIATE'),
         uid: user.uid,
         authType: 'google',
@@ -117,9 +131,9 @@ export const cloud = {
     await updateDoc(doc(db, "rooms", roomId), update);
   },
 
-  submitGuess: async (roomId: string, userId: string, guess: string, target: string, history: any[], isPlayer1: boolean) => {
+  submitGuess: async (roomId: string, userId: string, guess: string, target: string, history: GuessResult[], isPlayer1: boolean) => {
     const { dead, injured } = calculateDI(guess, target);
-    const newHistory = [...history, { guess, dead, injured, timestamp: Date.now() }];
+    const newHistory = [...history, { guess, dead, injured, timestamp: Date.now(), flagged: false }];
     
     const update: any = {
       activeTurn: isPlayer1 ? "player2" : "player1",
@@ -141,6 +155,33 @@ export const cloud = {
     }
 
     return { dead, injured };
+  },
+
+  toggleGuessFlag: async (roomId: string, isPlayer1History: boolean, guessIndex: number) => {
+    await runTransaction(db, async (transaction) => {
+      const roomRef = doc(db, "rooms", roomId);
+      const roomSnap = await transaction.get(roomRef);
+      if (!roomSnap.exists()) return;
+
+      const data = roomSnap.data();
+      const historyKey = isPlayer1History ? "player1History" : "player2History";
+      const history = [...(data[historyKey] || [])];
+      
+      if (history[guessIndex]) {
+        history[guessIndex].flagged = !history[guessIndex].flagged;
+        transaction.update(roomRef, { [historyKey]: history });
+      }
+    });
+  },
+
+  resignRoom: async (roomId: string, resigingUserId: string, opponentUserId: string) => {
+    await updateDoc(doc(db, "rooms", roomId), {
+      status: "finished",
+      winnerId: opponentUserId,
+      updatedAt: serverTimestamp(),
+      resigned: true
+    });
+    await cloud.resolveElo(roomId, opponentUserId);
   },
 
   resolveElo: async (roomId: string, winnerId: string) => {
@@ -183,6 +224,10 @@ export const cloud = {
   }
 };
 
+/**
+ * Calculates 'Dead' (correct digit, correct position) and 
+ * 'Injured' (correct digit, wrong position).
+ */
 export function calculateDI(guess: string, target: string) {
   let dead = 0, injured = 0;
   const gArr = guess.split(''), tArr = target.split('');
